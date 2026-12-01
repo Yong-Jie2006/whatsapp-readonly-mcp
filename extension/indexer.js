@@ -29,7 +29,16 @@
   const isOfficial = (c) => c?.id?._serialized === "0@c.us" || c?.id?.server === "newsletter" || c?.id?.server === "broadcast";
   const isGroupChat = (c) => c?.isGroup === true || c?.id?.server === "g.us" || /@g\.us$/.test(c?.id?._serialized || "");
   const iso = (t) => (t ? new Date(t * 1000).toISOString() : null);
-  const keyStr = (m) => { const id = m?.id; if (!id) return null; return typeof id === "string" ? id : id._serialized || null; };
+  // WhatsApp Web renamed _serialized to $1 (2026-07); if both are missing, rebuild the same "true_<chat>_<id>[_<author>]" key
+  const ser = (x) => (x == null ? null : typeof x === "string" ? x : x._serialized || x.$1 || null);
+  const keyOf = (id) => {
+    if (!id) return null;
+    const s = ser(id);
+    if (s) return s;
+    const remote = ser(id.remote), who = ser(id.participant);
+    return remote && id.id && typeof id.fromMe === "boolean" ? `${id.fromMe}_${remote}_${id.id}${who ? "_" + who : ""}` : null;
+  };
+  const keyStr = (m) => keyOf(m?.id);
   const fromMeOf = (m) => {
     const id = m?.id;
     if (id && typeof id === "object" && "fromMe" in id) return !!id.fromMe;
@@ -115,7 +124,7 @@
         }
       } catch (_) {}
     }
-    const w = (x) => (x == null ? null : typeof x === "string" ? x : x._serialized || null);
+    const w = ser;
     const author = w(m.author) || w(m.from);
     const num = author ? author.split("@")[0] : "";
     const c = author && contactNames.get(author);

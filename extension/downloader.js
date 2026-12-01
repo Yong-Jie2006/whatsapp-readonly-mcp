@@ -32,7 +32,16 @@ export async function mediaInPage(op, p) {
     return false;
   };
   const str = (v) => (typeof v === "string" ? v.trim() : "");
-  const keyStr = (m) => (typeof m?.id === "string" ? m.id : m?.id?._serialized || null);
+  // WhatsApp Web renamed _serialized to $1 (2026-07); if both are missing, rebuild the same "true_<chat>_<id>[_<author>]" key
+  const ser = (x) => (x == null ? null : typeof x === "string" ? x : x._serialized || x.$1 || null);
+  const keyOf = (id) => {
+    if (!id) return null;
+    const s = ser(id);
+    if (s) return s;
+    const remote = ser(id.remote), who = ser(id.participant);
+    return remote && id.id && typeof id.fromMe === "boolean" ? `${id.fromMe}_${remote}_${id.id}${who ? "_" + who : ""}` : null;
+  };
+  const keyStr = (m) => keyOf(m?.id);
   const key = str(p.message_id);
   const chatId = key.split("_")[1];
   let C;

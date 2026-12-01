@@ -69,12 +69,16 @@ export async function readWhatsApp(op, params) {
   const fail = (code, reason, extra) => Object.assign({ ok: false, code, reason }, extra || {});
 
   // A message id may be an object (in memory) or a string "true_<chatId>_<msgId>[_<author>]" (in the database)
-  const keyStr = (m) => {
-    const id = m?.id;
+  // WhatsApp Web renamed _serialized to $1 (2026-07); if both are missing, rebuild the same "true_<chat>_<id>[_<author>]" key
+  const ser = (x) => (x == null ? null : typeof x === "string" ? x : x._serialized || x.$1 || null);
+  const keyOf = (id) => {
     if (!id) return null;
-    if (typeof id === "string") return id;
-    return id._serialized || null;
+    const s = ser(id);
+    if (s) return s;
+    const remote = ser(id.remote), who = ser(id.participant);
+    return remote && id.id && typeof id.fromMe === "boolean" ? `${id.fromMe}_${remote}_${id.id}${who ? "_" + who : ""}` : null;
   };
+  const keyStr = (m) => keyOf(m?.id);
   const fromMeOf = (m) => {
     const id = m?.id;
     if (id && typeof id === "object" && "fromMe" in id) return !!id.fromMe;
@@ -86,7 +90,7 @@ export async function readWhatsApp(op, params) {
     const parts = s.split("_");
     return parts.length >= 3 ? parts[1] : null;
   };
-  const wid = (x) => (x == null ? null : typeof x === "string" ? x : x._serialized || null);
+  const wid = ser;
 
   // 1. Find WhatsApp Web's internal collections
   if (typeof window.require !== "function") {
@@ -527,7 +531,7 @@ export async function readWhatsApp(op, params) {
       const limit = clamp(p.limit, 30, 100);
       const hits = new Map();
       const match = (m) => !isSystem(m) && textOf(m).toLowerCase().includes(kw);
-      for (const c of allChats) for (const m of loadedMsgs(c)) if (match(m)) hits.set(keyStr(m), m);
+      for (const c of allChats) for (const m of loadedMsgs(c)) if (match(m)) hits.set(keyStr(m) || m, m); // no id: keep each one, never overwrite another
       const db = await openModelStorage();
       let scanned = "local database not readable";
       if (db && db.objectStoreNames.contains("message")) {
