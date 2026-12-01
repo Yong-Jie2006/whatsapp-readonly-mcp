@@ -111,7 +111,7 @@ function tryConnect(port) {
         if (!entry.clients.length) entry.client = client;
         try {
           if (msg.op === "get_media") result = await vetMedia(await readOp(msg.op, msg.params || {})); // Files are checked first too
-          else if (READ_OPS.has(msg.op)) result = await skipIgnored(msg.op, msg.params || {}, await readOp(msg.op, msg.params || {}));
+          else if (READ_OPS.has(msg.op)) result = await skipIgnored(msg.op, msg.params || {}, await readForAI(msg.op, msg.params || {}));
           else if (msg.op === "download_media") result = await downloadMedia(msg.params || {});
           else if (DRAFT_OPS.has(msg.op)) result = await draftOp(msg.op, msg.params || {});
           else result = { ok: false, code: "OP_NOT_ALLOWED", reason: tr("插件只做只读读取和存草稿，不接受这个指令", "The extension only reads and saves drafts; it does not accept this command") };
@@ -180,7 +180,7 @@ async function draftOp(op, p) {
   if (op === "save_draft") {
     const r = await runRead("resolve_chat", { chat: p.chat });
     if (!r.ok) return r;
-    const g = await runRead("get_messages", { chat: r.chat.id, limit: 20 });
+    const g = await runRead("get_messages", { chat: r.chat.id, limit: 20, disk_text: DISK_TEXT });
     let contextTime = null;
     const missing = g.ok ? g.text_not_loaded || 0 : 0;
     if (g.ok) {
@@ -353,6 +353,10 @@ async function readFast(op, p) {
   return runRead(op, p);
 }
 const FAST_OPS = new Set(["status", "list_chats", "list_awaiting_reply"]);
+// Experimental, off by default: read the text of unloaded messages from this computer's own database, only when an AI asks for one chat.
+// The caller's own disk_text is always overwritten, so nothing outside can turn it on
+const DISK_TEXT = false;
+const readForAI = (op, p) => readOp(op, op === "get_messages" ? { ...p, disk_text: DISK_TEXT } : p);
 const readOp = (op, p) => (FAST_OPS.has(op) ? readFast(op, p) : runRead(op, p));
 
 async function attachToOpenWhatsAppTabs() {
