@@ -120,18 +120,23 @@ async function reconcileNow(chatId, messages) {
     if (d.reply_closed) continue;
     const nextDraftAt = sameChat[i + 1]?.created_at || null;
     const round = [];
-    let closed = false;
+    let closed = false, unread = false;
     for (const m of msgs) {
       if (m.time <= d.created_at) continue;
       if (nextDraftAt && m.time >= nextDraftAt) { if (round.length) closed = true; break; }
       if (m.from_me) {
         if (round.length && Date.parse(m.time) - Date.parse(round[0].time) > ROUND_MS) { closed = true; break; }
+        if (m.text_loaded === false) unread = true;
         round.push({ id: m.id || null, time: m.time, text: m.text, type: m.type || "chat" });
         if (round.length >= MAX_ROUND) { closed = true; break; }
       } else if (round.length) { closed = true; break; }
     }
     if (!closed && round.length && Date.now() - Date.parse(round[0].time) > ROUND_MS) closed = true;
     if (!round.length) continue;
+    if (unread) { // I replied, but the text isn't loaded: never record a placeholder as what I wrote; try again later
+      if (!["dismissed", "superseded", "replied"].includes(d.status)) { d.status = "replied"; changed = true; }
+      continue;
+    }
     const before = JSON.stringify([d.actual_messages, d.reply_closed]);
     d.actual_reply = { time: round[0].time, text: round[0].text };
     d.actual_messages = round;

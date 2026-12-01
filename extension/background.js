@@ -182,6 +182,7 @@ async function draftOp(op, p) {
     if (!r.ok) return r;
     const g = await runRead("get_messages", { chat: r.chat.id, limit: 20 });
     let contextTime = null;
+    const missing = g.ok ? g.text_not_loaded || 0 : 0;
     if (g.ok) {
       const theirs = g.messages.filter((m) => !m.from_me);
       contextTime = theirs.length ? theirs[theirs.length - 1].time : null;
@@ -190,6 +191,7 @@ async function draftOp(op, p) {
     if (!a.ok) return a;
     return {
       ok: true, draft_id: a.draft.id, chat: r.chat, created_at: a.draft.created_at,
+      warning: missing ? `The text of ${missing} of the last ${g.messages.length} messages in this chat is not loaded. Tell the user this draft may miss context and to check it before sending.` : undefined,
       note: tr("已存成草稿，没有发送。用户在 WhatsApp 打开这个对话时，输入框上方会出现预览，由用户决定要不要填入、自己按发送。", "Saved as a draft, not sent. Give the user open_link as a clickable link: it opens this chat in WhatsApp Web with the draft filled in, and the user presses send themselves.")
     };
   }

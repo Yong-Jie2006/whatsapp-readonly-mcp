@@ -88,6 +88,14 @@
     }
   };
   // --- end textOf ---
+  // Disk copies usually have no text (WhatsApp loads it only when the chat is opened). Looks only at data already read; never asks WhatsApp to load anything
+  const NO_TEXT = "[text not loaded]";
+  const CAPTIONED = new Set(["image", "video", "document"]);
+  const textMissing = (m) => !!m && !isOnce(m) && (
+    TEXT_BODY.has(m.type || "chat") ? !str(m.body) && !str(m.caption) && !str(m.title)
+    : CAPTIONED.has(m.type) ? !str(m.caption)
+    : ["location", "vcard", "multi_vcard", "poll_creation", "event_creation", "product", "order"].includes(m.type) && textOf(m) === `[${m.type}]`);
+  const diskText = (m) => (textMissing(m) && !CAPTIONED.has(m.type) ? NO_TEXT : textOf(m));
   const nameOfChat = (c) => c.formattedTitle || c.name || c.contact?.name || c.id?.user || "(no name)";
   const loadedMsgs = (c) => { try { return typeof c?.msgs?.getModelsArray === "function" ? c.msgs.getModelsArray() : []; } catch (_) { return []; } };
   const dayKey = (t) => { const d = new Date(t * 1000); return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0"); };
@@ -362,7 +370,7 @@
     for (const pre of ["false_" + chatId + "_", "true_" + chatId + "_"]) {
       try { for (const m of await reqP(store.getAll(IDBKeyRange.bound(pre, pre + "\uffff")))) if (!isSystem(m) && m.t && (!best || m.t > best.t)) best = m; } catch (_) {}
     }
-    return best ? { t: best.t, mine: fromMeOf(best), text: textOf(best).slice(0, 300), sender: null } : null;
+    return best ? { t: best.t, mine: fromMeOf(best), text: diskText(best).slice(0, 300), sender: null } : null;
   }
   const unknownQueue = new Set(); // chats whose waiting state is unknown, filled a few at a time
   let idbBusy = false;
