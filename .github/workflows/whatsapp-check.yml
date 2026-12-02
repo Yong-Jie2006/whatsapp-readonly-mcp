@@ -1,0 +1,65 @@
+name: whatsapp-check
+
+# Has WhatsApp Web changed something this extension relies on?
+# Opens WhatsApp Web LOGGED OUT (no account, no secrets), with its live connection replaced by a dummy
+# and its log uploads blocked, then compares it with our code. See scripts/whatsapp-check.mjs.
+on:
+  schedule:
+    - cron: "23 0 * * *" # every day 00:23 UTC (08:23 Malaysia time)
+  workflow_dispatch: # "Run workflow" button on the Actions tab
+  pull_request:
+    paths:
+      - "extension/**"
+      - "scripts/whatsapp-check.mjs"
+      - ".github/workflows/whatsapp-check.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: whatsapp-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write # only used on the daily run, to open or close the "WhatsApp check failed" issue
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Check WhatsApp Web (logged out)
+        env:
+          CI: "true"
+          WA_CHECK_REPORT: ${{ runner.temp }}/report.md
+        run: node scripts/whatsapp-check.mjs
+
+      # Daily and manual runs only (never for pull requests): one open issue at a time, so the whole team sees it.
+      - name: Open or update the issue
+        if: failure() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          REPORT: ${{ runner.temp }}/report.md
+        run: |
+          { echo "The daily WhatsApp check failed: $RUN_URL"; echo; cat "$REPORT" 2>/dev/null || echo "(no report: the check did not get far enough)"; } > "$RUNNER_TEMP/body.md"
+          n=$(gh issue list --state open --search 'in:title "WhatsApp check failed"' --json number --jq '.[0].number')
+          if [ -n "$n" ]; then gh issue comment "$n" --body-file "$RUNNER_TEMP/body.md"
+          else gh issue create --title "WhatsApp check failed" --body-file "$RUNNER_TEMP/body.md"; fi
+      - name: Close the issue when it passes again
+        if: success() && github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          for n in $(gh issue list --state open --search 'in:title "WhatsApp check failed"' --json number --jq '.[].number'); do
+            gh issue close "$n" --comment "Passing again: $RUN_URL"
+          done

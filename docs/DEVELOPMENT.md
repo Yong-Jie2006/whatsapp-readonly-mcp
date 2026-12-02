@@ -4,7 +4,7 @@ Notes for people who work on the code. Users only need the [README](../README.md
 
 ## Test cases
 
-62 automated tests run on every push (see the badge). One more end-to-end test runs locally in a throwaway Chromium before each release. All tests use fake WhatsApp data, test ports and a test data folder. They never touch a real account or a real pairing.
+86 automated tests run on every push and pull request (see the badge). One more end-to-end test runs locally in a throwaway Chromium before each release. All tests use fake WhatsApp data, test ports and a test data folder. They never touch a real account or a real pairing.
 
 ```bash
 node --test tests/*.test.mjs
@@ -26,7 +26,24 @@ CHROMIUM_PATH=/path/to/chromium node --test tests/download.e2e.mjs
 | [`card.test.mjs`](../tests/card.test.mjs) | A draft is only ever filled into the chat it was written for, even while you switch chats |
 | [`storage.test.mjs`](../tests/storage.test.mjs) | Clearing drafts or the activity log is never undone by a write in flight; two AI apps saving at once keep both drafts; hostile file names are handled fast |
 | [`i18n.test.mjs`](../tests/i18n.test.mjs) | Screens are in English by default, even in a Chinese browser; Chinese only when the user picks it; clearing settings goes back to English |
+| [`whatsapp-check.test.mjs`](../tests/whatsapp-check.test.mjs) | The daily WhatsApp check notices each kind of change (a module, a function, the message id property, the stored message layout, the reader failing), including the 2026-07 id rename, and keeps WhatsApp's live connection off |
 | [`download.e2e.mjs`](../tests/download.e2e.mjs) | End to end in a real Chromium with the real extension and server: pair, download, refuse malware, and check the My data page |
+
+## Daily WhatsApp check
+
+The tests above use a fake WhatsApp, so they cannot notice WhatsApp changing. [`scripts/whatsapp-check.mjs`](../scripts/whatsapp-check.mjs) does that, every day at 00:23 UTC on GitHub Actions ([`whatsapp-check.yml`](../.github/workflows/whatsapp-check.yml)), on pull requests that change `extension/`, and from the **Run workflow** button.
+
+- It opens https://web.whatsapp.com **logged out** in a throwaway headless Chrome. No account, no QR scan, no secrets.
+- WhatsApp's live connection (WebSocket) is replaced by a dummy that never connects, and its log uploads are blocked. If a live connection opens anyway, the check stops (exit 3).
+- It checks what our code uses, read from `extension/*.js`: every `require("...")` module, the functions in `CALLS` in the script, the property WhatsApp stores message ids in, chat ids, the stored message layout the disk read decodes, and the real `reader.js` running in the page.
+- On a daily or manual run that fails, it opens an issue titled "WhatsApp check failed" (or comments on the open one), and closes it when the check passes again.
+- It cannot see changes that only show up with real chats, such as message fields that are missing or renamed. Check on a real account when users report problems.
+
+When the code starts using another WhatsApp function, add it to `CALLS`.
+
+```bash
+node scripts/whatsapp-check.mjs
+```
 
 ## Repository layout
 
@@ -37,6 +54,7 @@ CHROMIUM_PATH=/path/to/chromium node --test tests/download.e2e.mjs
 | `mcpb/` | Claude Desktop extension (`.mcpb`) build |
 | `.claude-plugin/`, `.agents/plugins/` | Plugin marketplaces for Claude Code and Codex |
 | `tests/` | Automated tests |
+| `scripts/` | Release and store builds, and the daily WhatsApp check (`whatsapp-check.mjs`) |
 | `docs/` | Install guide, architecture, store listing text |
 
 ## Making a release

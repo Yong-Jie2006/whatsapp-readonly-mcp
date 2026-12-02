@@ -9,6 +9,7 @@
 ![How it works: your AI app, the local plugin and the Chrome extension with WhatsApp Web, all on your computer, connected over 127.0.0.1. No relay or outside server.](docs/images/architecture.png)
 
 [![tests](https://github.com/aiforbusiness-hq/whatsapp-readonly-mcp/actions/workflows/test.yml/badge.svg)](https://github.com/aiforbusiness-hq/whatsapp-readonly-mcp/actions/workflows/test.yml)
+[![whatsapp-check](https://github.com/aiforbusiness-hq/whatsapp-readonly-mcp/actions/workflows/whatsapp-check.yml/badge.svg)](https://github.com/aiforbusiness-hq/whatsapp-readonly-mcp/actions/workflows/whatsapp-check.yml)
 ![secure: no send tool](https://img.shields.io/badge/secure-no%20send%20tool-brightgreen)
 ![private: no relay](https://img.shields.io/badge/private-no%20relay%2C%20no%20server-brightgreen)
 ![license: MIT](https://img.shields.io/badge/license-MIT-blue)
