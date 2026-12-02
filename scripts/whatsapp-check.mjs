@@ -168,12 +168,17 @@ async function visit(chrome, facts, readerSrc, log) {
     await cdp("Network.setUserAgentOverride", { userAgent: ua.replace("HeadlessChrome", "Chrome") });
     await cdp("Page.navigate", { url: "https://web.whatsapp.com/" });
     const input = { modules: facts.modules, calls: CALLS.map(({ label, module, paths }) => ({ label, module, paths })) };
+    // Up to a minute for the page to finish setting up. Some parts appear after the modules
+    // (the message table throws for the first ~second), so wait until everything is there,
+    // and only call something missing if it is still missing at the end.
     let snap;
-    for (let s = 0; s < 60; s++) { // up to a minute for the page to load its code
+    const ready = (s) => s?.require === "function" && Object.values(s.modules).every(Boolean) && s.msg
+      && CALLS.every((c) => (c.any ? s.calls[c.label]?.some(Boolean) : s.calls[c.label]?.every(Boolean)));
+    for (let s = 0; s < 60; s++) {
       await sleep(1000);
       if (net.sockets) throw Object.assign(new Error("A live connection to WhatsApp opened; the dummy WebSocket no longer works. Stopped."), { exit: 3 });
-      snap = await run(`(${pageSnapshot})(${JSON.stringify(input)})`).catch(() => null);
-      if (snap?.require === "function" && Object.values(snap.modules).every(Boolean) && snap.msg) break;
+      snap = (await run(`(${pageSnapshot})(${JSON.stringify(input)})`).catch(() => null)) || snap;
+      if (ready(snap)) { log(`Ready after ${s + 1} s`); break; }
     }
     if (snap?.require !== "function") {
       const what = await run("(document.title + ' | ' + (document.body ? document.body.innerText : '')).slice(0, 200)").catch(() => "");
