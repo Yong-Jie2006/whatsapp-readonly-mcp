@@ -111,7 +111,7 @@ function tryConnect(port) {
         if (!entry.clients.length) entry.client = client;
         try {
           if (msg.op === "get_media") result = await vetMedia(await readOp(msg.op, msg.params || {})); // Files are checked first too
-          else if (READ_OPS.has(msg.op)) result = await skipIgnored(msg.op, msg.params || {}, await readOp(msg.op, msg.params || {}));
+          else if (READ_OPS.has(msg.op)) result = await skipIgnored(msg.op, msg.params || {}, await readForAI(msg.op, msg.params || {}));
           else if (msg.op === "download_media") result = await downloadMedia(msg.params || {});
           else if (DRAFT_OPS.has(msg.op)) result = await draftOp(msg.op, msg.params || {});
           else result = { ok: false, code: "OP_NOT_ALLOWED", reason: tr("插件只做只读读取和存草稿，不接受这个指令", "The extension only reads and saves drafts; it does not accept this command") };
@@ -180,8 +180,9 @@ async function draftOp(op, p) {
   if (op === "save_draft") {
     const r = await runRead("resolve_chat", { chat: p.chat });
     if (!r.ok) return r;
-    const g = await runRead("get_messages", { chat: r.chat.id, limit: 20 });
+    const g = await runRead("get_messages", { chat: r.chat.id, limit: 20, disk_text: DISK_TEXT });
     let contextTime = null;
+    const missing = g.ok ? g.text_not_loaded || 0 : 0;
     if (g.ok) {
       const theirs = g.messages.filter((m) => !m.from_me);
       contextTime = theirs.length ? theirs[theirs.length - 1].time : null;
@@ -190,6 +191,7 @@ async function draftOp(op, p) {
     if (!a.ok) return a;
     return {
       ok: true, draft_id: a.draft.id, chat: r.chat, created_at: a.draft.created_at,
+      warning: missing ? `The text of ${missing} of the last ${g.messages.length} messages in this chat is not loaded. Tell the user this draft may miss context and to check it before sending.` : undefined,
       note: tr("已存成草稿，没有发送。用户在 WhatsApp 打开这个对话时，输入框上方会出现预览，由用户决定要不要填入、自己按发送。", "Saved as a draft, not sent. Give the user open_link as a clickable link: it opens this chat in WhatsApp Web with the draft filled in, and the user presses send themselves.")
     };
   }
@@ -351,6 +353,10 @@ async function readFast(op, p) {
   return runRead(op, p);
 }
 const FAST_OPS = new Set(["status", "list_chats", "list_awaiting_reply"]);
+// On by default: read the text of unloaded messages from this computer's own database, only when an AI asks for one chat.
+// Set to false to switch it off. The caller's own disk_text is always overwritten, so an AI cannot change it
+const DISK_TEXT = true;
+const readForAI = (op, p) => readOp(op, op === "get_messages" ? { ...p, disk_text: DISK_TEXT } : p);
 const readOp = (op, p) => (FAST_OPS.has(op) ? readFast(op, p) : runRead(op, p));
 
 async function attachToOpenWhatsAppTabs() {

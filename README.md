@@ -185,7 +185,7 @@ Not to us. Data stays on your computer. When you ask your AI a question, that AI
 The extension needs WhatsApp Web in Chrome on a computer that stays on. You can then ask from your phone through a remote session of an AI app running on that computer, such as Claude Code Remote Control. The normal Claude or ChatGPT phone apps cannot reach it.
 
 **Will WhatsApp ban my account?**
-It might. This tool only reads, which lowers the risk, but WhatsApp's terms limit automated access. Use a spare or work number first.
+It might. This tool only reads, which lowers the risk, but WhatsApp's terms limit automated access. To read chats you have not opened, it also reads message text from WhatsApp Web's own database on your computer, using WhatsApp Web's internal code; short tests showed no extra traffic, but this is not proven safe. Use a spare or work number first.
 
 **Does it mark messages as read?**
 No. Reading through the extension does not open the chat or send read receipts.

@@ -3,7 +3,8 @@
 // Note: this function is turned into text and injected, so it must be self-contained and cannot use outside variables.
 //
 // Safety rules (must not break):
-// - Only read properties, getModelsArray(), and IndexedDB readonly transactions
+// - Only read properties, getModelsArray(), IndexedDB readonly transactions, and the message table's bulkGet
+//   (read-only, decrypts on this computer; see fillFromDisk, switched by DISK_TEXT in background.js)
 //   Never call anything that changes state (no send / reply / forward / delete / markSeen / sendSeen / open chat)
 // - No clicks, no typing, no DOM changes
 // - No network requests
@@ -65,16 +66,28 @@ export async function readWhatsApp(op, params) {
     }
   };
   // --- end textOf ---
+  // Disk copies usually have no text (WhatsApp loads it only when the chat is opened). Looks only at data already read; never asks WhatsApp to load anything
+  const NO_TEXT = "[text not loaded]";
+  const CAPTIONED = new Set(["image", "video", "document"]);
+  const textMissing = (m) => !!m && !isOnce(m) && (
+    TEXT_BODY.has(m.type || "chat") ? !str(m.body) && !str(m.caption) && !str(m.title)
+    : CAPTIONED.has(m.type) ? !str(m.caption)
+    : ["location", "vcard", "multi_vcard", "poll_creation", "event_creation", "product", "order"].includes(m.type) && textOf(m) === `[${m.type}]`);
+  const diskText = (m) => (textMissing(m) && !CAPTIONED.has(m.type) ? NO_TEXT : textOf(m));
   const clamp = (v, def, max) => Math.max(1, Math.min(Number(v) || def, max));
   const fail = (code, reason, extra) => Object.assign({ ok: false, code, reason }, extra || {});
 
   // A message id may be an object (in memory) or a string "true_<chatId>_<msgId>[_<author>]" (in the database)
-  const keyStr = (m) => {
-    const id = m?.id;
+  // WhatsApp Web renamed _serialized to $1 (2026-07); if both are missing, rebuild the same "true_<chat>_<id>[_<author>]" key
+  const ser = (x) => (x == null ? null : typeof x === "string" ? x : x._serialized || x.$1 || null);
+  const keyOf = (id) => {
     if (!id) return null;
-    if (typeof id === "string") return id;
-    return id._serialized || null;
+    const s = ser(id);
+    if (s) return s;
+    const remote = ser(id.remote), who = ser(id.participant);
+    return remote && id.id && typeof id.fromMe === "boolean" ? `${id.fromMe}_${remote}_${id.id}${who ? "_" + who : ""}` : null;
   };
+  const keyStr = (m) => keyOf(m?.id);
   const fromMeOf = (m) => {
     const id = m?.id;
     if (id && typeof id === "object" && "fromMe" in id) return !!id.fromMe;
@@ -86,7 +99,7 @@ export async function readWhatsApp(op, params) {
     const parts = s.split("_");
     return parts.length >= 3 ? parts[1] : null;
   };
-  const wid = (x) => (x == null ? null : typeof x === "string" ? x : x._serialized || null);
+  const wid = ser;
 
   // 1. Find WhatsApp Web's internal collections
   if (typeof window.require !== "function") {
@@ -331,6 +344,58 @@ export async function readWhatsApp(op, params) {
     return out;
   };
 
+  // ---------- text of messages that are on this computer but not loaded (on by default: DISK_TEXT in background.js) ----------
+  // Uses ONE WhatsApp function: the message table's bulkGet(ids), a read-only database lookup that decrypts on this computer.
+  // Never loadEarlierMsgs (it reports a "user scroll" event and changes the chat), never opens the chat, never writes, never touches view-once.
+  // Any failure switches it off until the WhatsApp tab is reloaded, so errors are never repeated.
+  const OFF = Symbol.for("aifb.diskTextOff");
+  const FIELDS = { 1: "body", 3: "caption", 12: "title", 13: "description", 16: "loc", 17: "pollName", 33: "eventName", 35: "eventDescription" };
+  // Minimal protobuf reader: only the text fields of currentMsg (field 1). Bad data throws
+  const parseOpaque = (buf) => {
+    const walk = (u8, onBytes) => {
+      let i = 0;
+      const varint = () => { let r = 0, s = 1, b; do { if (i >= u8.length || s > 2 ** 63) throw new Error("bad varint"); b = u8[i++]; r += (b & 127) * s; s *= 128; } while (b & 128); return r; };
+      while (i < u8.length) {
+        const tag = varint(), wire = tag % 8, field = Math.floor(tag / 8);
+        if (wire === 0) varint();
+        else if (wire === 1) i += 8;
+        else if (wire === 5) i += 4;
+        else if (wire === 2) { const n = varint(); if (i + n > u8.length) throw new Error("bad length"); onBytes(field, u8.subarray(i, i + n)); i += n; }
+        else throw new Error("bad wire type");
+        if (i > u8.length) throw new Error("truncated");
+      }
+    };
+    const out = {}, dec = new TextDecoder("utf-8", { fatal: true });
+    walk(new Uint8Array(buf), (f, b) => { if (f === 1) walk(b, (g, v) => { if (FIELDS[g]) out[FIELDS[g]] = dec.decode(v); }); });
+    return out;
+  };
+  const fillFromDisk = async (rows) => {
+    const got = new Map();
+    const now = Date.now() / 1000;
+    // Only encrypted rows just read from the local database. Expired disappearing messages stay unread
+    const want = rows.filter((m) => typeof m.id === "string" && !isOnce(m) && textMissing(m) && m.msgRowOpaqueData?._data && m.msgRowOpaqueData?.iv
+      && !(Number(m.expiredTimestamp) > 0 && Number(m.expiredTimestamp) < now)).slice(-100);
+    if (!want.length || window[OFF]) return got;
+    let timer;
+    try {
+      const table = window.require("WAWebSchemaMessage")?.getMessageTable?.();
+      if (typeof table?.bulkGet !== "function") return got;
+      const late = new Promise((_, rej) => { timer = setTimeout(() => rej(new Error("timeout")), 3000); });
+      const res = await Promise.race([table.bulkGet(want.map((m) => m.id)), late]);
+      const asked = new Map(want.map((m) => [m.id, m]));
+      for (const r of res) {
+        const orig = r && asked.get(r.id);
+        const buf = r?.msgRowOpaqueData;
+        if (!orig || isOnce(r) || !(buf instanceof ArrayBuffer || ArrayBuffer.isView(buf))) continue;
+        const t = parseOpaque(ArrayBuffer.isView(buf) ? buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength) : buf);
+        if (!TEXT_BODY.has(orig.type || "chat")) delete t.body; // for photos etc. body is a picture, not text
+        got.set(orig.id, { ...orig, ...t });
+      }
+    } catch (_) { window[OFF] = true; got.clear(); }
+    finally { clearTimeout(timer); }
+    return got;
+  };
+
   // ---------- IndexedDB (read-only) ----------
   let dbPromise = null;
   const openModelStorage = () => {
@@ -433,7 +498,7 @@ export async function readWhatsApp(op, params) {
       _last: last
     };
   };
-  const strip = (r) => { const { _last, ...rest } = r; return rest; };
+  const strip = (r) => { const { _last, _disk, ...rest } = r; return rest; };
   const byTimeDesc = (a, b) => (b.last_time || "").localeCompare(a.last_time || "");
 
   const resolveChat = (q) => {
@@ -506,15 +571,29 @@ export async function readWhatsApp(op, params) {
       for (const m of idb.msgs) { const k = keyStr(m); if (k) seen.set(k, m); }
       for (const m of mem) { const k = keyStr(m); if (k) seen.set(k, m); } // in-memory copies are newer, so they win
       const real = [...seen.values()].filter((m) => !isSystem(m)).sort((a, b) => (a.t || 0) - (b.t || 0));
-      const msgs = real.slice(-limit).map(shapeMsg);
+      const inMem = new Set(mem);
+      const shown = real.slice(-limit);
+      const filled = p.disk_text === true ? await fillFromDisk(shown.filter((m) => !inMem.has(m))) : new Map();
+      const msgs = shown.map((m0) => {
+        // Read fine from disk: nothing is missing (a photo with no caption really has none)
+        if (filled.has(m0.id)) return shapeMsg(filled.get(m0.id));
+        const m = m0;
+        const s = shapeMsg(m);
+        if (!inMem.has(m) && textMissing(m)) { s.text_loaded = false; s.text = diskText(m).slice(0, 2000); }
+        return s;
+      });
+      const missing = msgs.filter((m) => m.text_loaded === false).length;
       return {
         ok: true,
         chat: { id: chatId, name: nameOfChat(c), is_group: isGroupChat(c), unread: c.unreadCount > 0 ? c.unreadCount : 0 },
         count: msgs.length,
         source: { in_memory: mem.length, local_db: idb.available ? idb.msgs.length : "local database not readable" },
-        note: msgs.length < limit
-          ? "This is all WhatsApp Web has stored on this computer; older messages are only on the phone (the chat is not opened to load more, to avoid blue ticks)"
-          : undefined,
+        read_from_disk: filled.size || undefined,
+        text_not_loaded: missing || undefined,
+        note: [
+          missing ? `The text or caption of ${missing} of these ${msgs.length} messages (text_loaded: false) is not loaded, so it is unknown, not empty. Do not guess it. Do not summarise or draft a reply as if you had read it: tell the user to open this chat in WhatsApp Web themselves, wait for the messages to appear, then ask again (opening it marks it as read). Do not open it for them.` : "",
+          msgs.length < limit ? "This is all WhatsApp Web has stored on this computer; older messages are only on the phone (the chat is not opened to load more, to avoid blue ticks)" : ""
+        ].filter(Boolean).join(" ") || undefined,
         messages: msgs
       };
     }
@@ -527,7 +606,7 @@ export async function readWhatsApp(op, params) {
       const limit = clamp(p.limit, 30, 100);
       const hits = new Map();
       const match = (m) => !isSystem(m) && textOf(m).toLowerCase().includes(kw);
-      for (const c of allChats) for (const m of loadedMsgs(c)) if (match(m)) hits.set(keyStr(m), m);
+      for (const c of allChats) for (const m of loadedMsgs(c)) if (match(m)) hits.set(keyStr(m) || m, m); // no id: keep each one, never overwrite another
       const db = await openModelStorage();
       let scanned = "local database not readable";
       if (db && db.objectStoreNames.contains("message")) {
@@ -540,7 +619,7 @@ export async function readWhatsApp(op, params) {
         const c = chatById.get(cid);
         return Object.assign(shapeMsg(m), { chat_id: cid, chat_name: c ? nameOfChat(c) : cid, is_group: c ? isGroupChat(c) : null });
       });
-      return { ok: true, keyword: p.keyword, count: list.length, local_db: scanned, results: list };
+      return { ok: true, keyword: p.keyword, count: list.length, local_db: scanned, note: "Only text already loaded in WhatsApp Web can be searched. Chats not opened since WhatsApp Web started usually have just their last message loaded, so no result does not prove nobody said it.", results: list };
     }
 
     if (op === "list_awaiting_reply") {
@@ -559,7 +638,7 @@ export async function readWhatsApp(op, params) {
         looked++;
         const idb = await idbForChat(r.id, 5, false);
         const last = lastReal(idb.msgs);
-        if (last) { r._last = last; r.awaiting_my_reply = !fromMeOf(last); }
+        if (last) { r._last = last; r._disk = true; r.awaiting_my_reply = !fromMeOf(last); }
         else unknown++;
       }
       rows = rows.filter((r) => r.awaiting_my_reply === true && (includeGroups || !r.is_group));
@@ -572,7 +651,7 @@ export async function readWhatsApp(op, params) {
         return {
           id: r.id, name: r.name, is_group: r.is_group, unread: r.unread,
           last: iso(last?.t) || r.last_time,
-          their_last_message: last && !fromMeOf(last) ? textOf(last).slice(0, 500) : null,
+          their_last_message: last && !fromMeOf(last) ? (r._disk ? diskText(last) : textOf(last)).slice(0, 500) : null,
           their_last_sender: last && !fromMeOf(last) ? senderName(last) : null,
           since: iso(since),
           waiting_hours: since ? Math.round(((now / 1000 - since) / 3600) * 10) / 10 : null
