@@ -22,7 +22,7 @@ Each AI conversation starts its own copy of server.js, with no limit on how many
     - Only changes are sent out: `content.js` writes to `chrome.storage.session` (memory only): one key `c:<id>` per chat (all chats, no limit) + a fixed-size overview `wa_meta` (totals, stats, the 100 people waiting longest, the 100 most recent chats)
     - The popup / dashboard / AI read only `wa_meta` when they open. They read all `c:*` only for "Show all", search or filters
     - Measured (fake data): handling one chat change takes about 2 ms with 500 / 5000 / 20000 chats; `wa_meta` is about 80 KB in each case
-  - `reader.js` read-only reader (MAIN world, injected when needed): reads a chat's messages, searches, and so on; `WAWebCollections` + IndexedDB `model-storage` (readonly)
+  - `reader.js` read-only reader (MAIN world, injected when needed): reads a chat's messages, searches, and so on; `WAWebCollections` + IndexedDB `model-storage` (readonly) + the message table's `bulkGet` for text that is not loaded
   - `actions.js` the only screen action: open a chat (accepts only a real person's click in the popup)
   - `content.js` AI draft preview card inside the WhatsApp page (closed shadow DOM, floating above the message box; "Fill message box" = paste the text, does not press send)
   - `drafts.js` draft list (`chrome.storage.local`, 90 days)
@@ -94,7 +94,7 @@ Plugins (the root of this repo / of the student zip is itself the plugin marketp
 - Tested on Mac: reading, pairing, Claude Code, Claude Desktop. **Not yet tested: Windows, ChatGPT Desktop, "Open chat", "Fill message box"**
 - For each chat, only the messages WhatsApp Web has already stored on the computer can be read
 - Until a chat is opened, WhatsApp Web usually has the text of only its last message loaded. Others come from disk without text and are returned as `text_loaded: false`
-- Experimental disk read (`DISK_TEXT` in `background.js`, **off**): decrypts those messages with WhatsApp's own message table (`bulkGet`, read-only). Not proven free of account risk
+- Disk read (`DISK_TEXT` in `background.js`, **on by default**): decrypts those messages with WhatsApp's own message table (`bulkGet`, read-only). Turns itself off until the tab is reloaded after any error. Not proven free of account risk
 - Unofficial reading method: it may break when WhatsApp changes; there is a risk of account restriction
 - The icon has a WhatsApp-style mark in the bottom-right corner. It is only fit for private sharing with students and must be removed before listing on the Chrome Web Store
 

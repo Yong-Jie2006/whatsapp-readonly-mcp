@@ -353,9 +353,9 @@ async function readFast(op, p) {
   return runRead(op, p);
 }
 const FAST_OPS = new Set(["status", "list_chats", "list_awaiting_reply"]);
-// Experimental, off by default: read the text of unloaded messages from this computer's own database, only when an AI asks for one chat.
-// The caller's own disk_text is always overwritten, so nothing outside can turn it on
-const DISK_TEXT = false;
+// On by default: read the text of unloaded messages from this computer's own database, only when an AI asks for one chat.
+// Set to false to switch it off. The caller's own disk_text is always overwritten, so an AI cannot change it
+const DISK_TEXT = true;
 const readForAI = (op, p) => readOp(op, op === "get_messages" ? { ...p, disk_text: DISK_TEXT } : p);
 const readOp = (op, p) => (FAST_OPS.has(op) ? readFast(op, p) : runRead(op, p));
 

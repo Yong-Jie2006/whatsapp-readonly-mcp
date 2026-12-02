@@ -1,6 +1,6 @@
 # Privacy Policy – AI for Business Chat Assistant
 
-Effective: 26 November 2026
+Effective: 2 December 2026
 
 AI for Business Chat Assistant ("the extension") is a Chrome extension with a small local program ("the plugin") for Claude and ChatGPT. It lets your own AI app read the WhatsApp Web page you already have open in Chrome and save reply drafts.
 
@@ -10,6 +10,7 @@ AI for Business Chat Assistant ("the extension") is a Chrome extension with a sm
 
 - Only the page `https://web.whatsapp.com` in your own Chrome.
 - Chat list, messages, and information about photos, videos and files in your chats, when your AI app asks for them through the local plugin, or to show the extension's own dashboard on that page.
+- For messages WhatsApp Web has stored on your computer but not loaded yet (often in chats you have not opened), the text is read from WhatsApp Web's own database on your computer and decrypted there, using WhatsApp Web's own code. This does not open the chat or mark anything as read.
 
 ## Where your data is kept
 

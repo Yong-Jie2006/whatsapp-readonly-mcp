@@ -3,7 +3,8 @@
 // Note: this function is turned into text and injected, so it must be self-contained and cannot use outside variables.
 //
 // Safety rules (must not break):
-// - Only read properties, getModelsArray(), and IndexedDB readonly transactions
+// - Only read properties, getModelsArray(), IndexedDB readonly transactions, and the message table's bulkGet
+//   (read-only, decrypts on this computer; see fillFromDisk, switched by DISK_TEXT in background.js)
 //   Never call anything that changes state (no send / reply / forward / delete / markSeen / sendSeen / open chat)
 // - No clicks, no typing, no DOM changes
 // - No network requests
@@ -343,7 +344,7 @@ export async function readWhatsApp(op, params) {
     return out;
   };
 
-  // ---------- text of messages that are on this computer but not loaded (optional, off: DISK_TEXT in background.js) ----------
+  // ---------- text of messages that are on this computer but not loaded (on by default: DISK_TEXT in background.js) ----------
   // Uses ONE WhatsApp function: the message table's bulkGet(ids), a read-only database lookup that decrypts on this computer.
   // Never loadEarlierMsgs (it reports a "user scroll" event and changes the chat), never opens the chat, never writes, never touches view-once.
   // Any failure switches it off until the WhatsApp tab is reloaded, so errors are never repeated.

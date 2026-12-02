@@ -1,4 +1,4 @@
-// Message ids after WhatsApp's 2026-07 rename, messages whose text is not loaded, and the optional disk read (off by default).
+// Message ids after WhatsApp's 2026-07 rename, messages whose text is not loaded, and the disk read (on by default).
 // Dummy WhatsApp and dummy data only, no Chrome, no network. Run: node --test tests/unloaded.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
@@ -109,9 +109,9 @@ const good = async (ids) => { calls.push(ids); return ids.map((id) => ({ ...disk
 const setup = (bulkGet, schema) => { calls = []; wa({ mem, disk, bulkGet, schema }); };
 const on = (p) => get({ disk_text: true, ...p });
 
-test("the disk read is off by default, and an AI cannot turn it on", async () => {
+test("the disk read is on by default, an AI cannot change it, and only the switch turns it on", async () => {
   const bg = readFileSync(new URL("../extension/background.js", import.meta.url), "utf8");
-  assert.match(bg, /^const DISK_TEXT = false;/m);
+  assert.match(bg, /^const DISK_TEXT = true;/m);
   assert.match(bg, /\{ \.\.\.p, disk_text: DISK_TEXT \}/); // overwrites whatever the caller passed
   for (const v of [undefined, false, "true", 1]) { setup(good); await get({ disk_text: v }); assert.equal(calls.length, 0); assert.ok(!modules.has("WAWebSchemaMessage")); }
 });
